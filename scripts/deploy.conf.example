@@ -1,0 +1,36 @@
+# hookhub 部署配置 —— 拷贝为 scripts/deploy.conf 后填写真实值。
+#   cp scripts/deploy.conf.example scripts/deploy.conf
+# deploy.conf 已被 .gitignore，不会被提交。
+#
+# 用法见 scripts/deploy.py help
+
+# ===== 远程 SSH 目标（必填） =====
+DEPLOY_SSH_HOST=1.2.3.4              # 服务器 IP 或域名
+DEPLOY_SSH_USER=ubuntu               # 拥有 sudo 权限的登录用户（推荐配置免密 sudo）
+
+# ===== SSH 可选项 =====
+# DEPLOY_SSH_PORT=22
+# DEPLOY_SSH_KEY=~/.ssh/id_ed25519   # 留空则用默认密钥 / agent
+
+# ===== 远程部署路径与服务名（默认遵循 FHS 习惯） =====
+# 应用安装目录（二进制 + .env）。结构：
+#   <DEPLOY_REMOTE_DIR>/bin/hookhub
+#   <DEPLOY_REMOTE_DIR>/.env
+# DEPLOY_REMOTE_DIR=/opt/myapp/hookhub
+#
+# 日志目录。由脚本创建并 chown 给服务用户；systemd 会把 HOOKHUB_LOG_DIR
+# 注入到进程环境（覆盖 .env 中可能的同名值），保证程序写入路径与
+# ReadWritePaths 沙箱白名单一致。
+# DEPLOY_LOG_DIR=/var/log/myapp/hookhub
+#
+# DEPLOY_SERVICE_USER=hookhub        # 运行二进制的系统用户（脚本会自动创建）
+# DEPLOY_SERVICE_NAME=hookhub        # systemd unit 名 -> /etc/systemd/system/hookhub.service
+
+# ===== 本地产物 =====
+# 跨编译目标。Ubuntu 云主机基本都是 amd64；ARM 实例（Ampere/树莓派）改成 arm64。
+# DEPLOY_GOOS=linux
+# DEPLOY_GOARCH=amd64
+
+# 上传的环境变量文件。生产配置请单独维护，不要复用本地开发用的 .env。
+# 注意：.env.production 里**不要**再设置 HOOKHUB_LOG_DIR，由 systemd 注入。
+# DEPLOY_ENV_FILE=.env.production

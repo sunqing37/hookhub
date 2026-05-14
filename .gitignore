@@ -1,0 +1,87 @@
+# ===== Secrets / keys (KEEP THIS FIRST — preventing leaks is the most expensive miss) =====
+# SSH / TLS private keys — never commit, even temporarily.
+*.pem
+*.key
+*.pfx
+*.p12
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
+id_ecdsa
+id_ecdsa.*
+# Real deploy config (contains server IP / SSH user) — .example stays tracked.
+scripts/deploy.conf
+# Local secrets / env. .env.example is whitelisted below.
+.env
+.env.*
+!.env.example
+
+# ===== Go build artifacts =====
+target/
+bin/
+out/
+# air (dev hot reload) intermediate build dir
+tmp/
+build-errors.log
+*.exe
+*.test
+*.test.exe
+*.out
+*.so
+*.prof
+*.cover
+coverage.txt
+coverage.html
+
+# ===== Go module / workspace =====
+# Keep go.sum tracked; vendor only if you opt-in. go.work is per-developer.
+vendor/
+go.work
+go.work.sum
+
+# ===== Application logs =====
+# Runtime log directory (BUGLY_LOG_DIR=logs in local .env points here).
+logs/
+*.log
+
+# ===== Python (scripts/build.py, scripts/deploy.py) =====
+__pycache__/
+*.pyc
+*.pyo
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+*.egg-info/
+.venv/
+venv/
+env/
+
+# ===== IDE =====
+.idea/
+*.iml
+.vscode/
+*.code-workspace
+# vim / emacs scratch
+*.swp
+*.swo
+*~
+
+# ===== OS junk =====
+.DS_Store
+._*
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+*.stackdump
+
+# ===== Patch / backup leftovers =====
+*.bak
+*.orig
+*.rej
+*.tmp
+
+# ===== Tooling caches =====
+.claude/settings.local.json
+.cursor/

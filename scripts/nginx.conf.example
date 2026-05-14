@@ -1,0 +1,173 @@
+# /etc/nginx/sites-available/hookhub （Ubuntu/Debian 风格）
+# 或 /etc/nginx/conf.d/hookhub.conf     （RHEL/CentOS 风格）
+#
+# hookhub webhook 网关反向代理 + TLS 终止配置。
+# 路由：/、/ping、/webhook/<source>（默认接入了 Bugly：/webhook/bugly）。
+# 部署步骤见本文件末尾或 README。
+#
+# 上线前必改的地方（全文 sed 替换即可）：
+#   hookhub.example.com  →  你的真实域名
+
+# ============================================================
+# 上游 / 共享配置（放在 server{} 外面是因为 limit_req_zone 必须在 http 块中）
+# ============================================================
+upstream hookhub_upstream {
+    server 127.0.0.1:8080;
+    keepalive 8;             # 复用到后端的长连接，减少 TIME_WAIT
+}
+
+# 限流区：以客户端 IP 维度，每秒 10 个、共享 10MB 状态。
+# Bugly 实际推送频率 << 1 r/s，10 r/s 完全够用；防止 webhook 被恶意刷爆。
+# 接入新 source 时若推送频率更高，调整此处或在该 location 内重置。
+limit_req_zone $binary_remote_addr zone=hookhub_req:10m rate=10r/s;
+
+# ============================================================
+# 80：HTTP -> HTTPS 跳转 + ACME challenge
+# ============================================================
+server {
+    listen      80;
+    listen      [::]:80;
+    server_name hookhub.example.com;
+
+    # certbot --webroot 续期用；如果用 standalone 模式可删
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/letsencrypt;
+        default_type "text/plain";
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+# ============================================================
+# 443：HTTPS 主入口
+# ============================================================
+server {
+    # 注意：`listen 443 ssl http2;` 是 nginx 1.9.5+ 都支持的老写法，
+    # 兼容 Ubuntu 22.04 自带的 1.18 与 Ubuntu 24.04 的 1.24。
+    listen      443 ssl http2;
+    listen      [::]:443 ssl http2;
+    server_name hookhub.example.com;
+
+    # ---------- 证书（Let's Encrypt 默认路径） ----------
+    ssl_certificate     /etc/letsencrypt/live/hookhub.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/hookhub.example.com/privkey.pem;
+
+    # ---------- TLS 配置（Mozilla intermediate, 2024） ----------
+    ssl_protocols             TLSv1.2 TLSv1.3;
+    ssl_ciphers               ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-GCM-SHA384;
+    ssl_prefer_server_ciphers off;
+    ssl_session_timeout       1d;
+    ssl_session_cache         shared:HookhubSSL:10m;
+    ssl_session_tickets       off;
+
+    # ---------- 安全 header ----------
+    add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+    add_header X-Content-Type-Options    "nosniff" always;
+    add_header X-Frame-Options           "DENY"    always;
+    add_header Referrer-Policy           "no-referrer" always;
+    server_tokens off;                   # 隐藏 nginx 版本号
+
+    # ---------- 日志 ----------
+    access_log /var/log/nginx/hookhub.access.log;
+    error_log  /var/log/nginx/hookhub.error.log warn;
+
+    # ---------- 请求体大小（Bugly 实际 payload 通常 < 10KB，留足余量） ----------
+    client_max_body_size 256k;
+    client_body_timeout  10s;
+
+    # ============================================================
+    # 路由：白名单方式，只放行已知端点，其余一律 404
+    # 新接入 source 时，复制一个 /webhook/<name> location 即可
+    # ============================================================
+
+    # 1) 健康检查 GET /
+    location = / {
+        proxy_pass         http://hookhub_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header   Host              $host;
+        proxy_set_header   X-Real-IP         $remote_addr;
+        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header   X-Forwarded-Proto $scheme;
+        proxy_set_header   Connection        "";       # 配合 upstream keepalive
+    }
+
+    # 2) 健康检查 GET /ping
+    location = /ping {
+        proxy_pass         http://hookhub_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header   Host              $host;
+        proxy_set_header   X-Real-IP         $remote_addr;
+        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header   X-Forwarded-Proto $scheme;
+        proxy_set_header   Connection        "";
+    }
+
+    # 3) Bugly webhook 入口（POST 限定 + 限流）
+    location = /webhook/bugly {
+        limit_except POST { deny all; }
+        limit_req    zone=hookhub_req burst=20 nodelay;
+
+        proxy_pass         http://hookhub_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header   Host              $host;
+        proxy_set_header   X-Real-IP         $remote_addr;
+        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header   X-Forwarded-Proto $scheme;
+        proxy_set_header   Connection        "";
+
+        proxy_connect_timeout 5s;
+        proxy_send_timeout    10s;
+        proxy_read_timeout    30s;
+    }
+
+    # 4) 未来新 source 在这里加 location = /webhook/<name> { ... }
+    #    复制上面 Bugly 那个 location，把路径 /webhook/bugly 改成 /webhook/<name> 即可。
+
+    # 5) 其它路径全部 404（防扫描器骚扰日志 / 摸 .env、/admin 之类）
+    location / {
+        default_type application/json;
+        return 404 "{\"error\":\"not found\"}\n";
+    }
+}
+
+# ============================================================
+# 部署步骤（Ubuntu 22.04+）
+# ============================================================
+# 1) 装 nginx + certbot：
+#      sudo apt update
+#      sudo apt install -y nginx certbot
+#
+# 2) DNS 把 hookhub.example.com 解析到服务器公网 IP，等生效（dig hookhub.example.com 能查到）。
+#
+# 3) 放行防火墙：
+#      sudo ufw allow 80,443/tcp        # 如果用 ufw
+#
+# 4) 签发证书（standalone 模式，需要 80 端口暂时空闲 30 秒）：
+#      sudo systemctl stop nginx
+#      sudo certbot certonly --standalone -d hookhub.example.com \
+#           -m you@example.com --agree-tos --no-eff-email -n
+#      # 续期由 certbot.timer 自动跑，默认每天检查、剩余 30 天内续期。
+#
+# 5) 安装本配置：
+#      sudo cp scripts/nginx.conf.example /etc/nginx/sites-available/hookhub
+#      sudo sed -i 's/hookhub\.example\.com/your.actual.domain.com/g' \
+#           /etc/nginx/sites-available/hookhub
+#      sudo ln -sf /etc/nginx/sites-available/hookhub /etc/nginx/sites-enabled/hookhub
+#      sudo rm -f /etc/nginx/sites-enabled/default        # 可选：去掉默认欢迎页
+#      sudo mkdir -p /var/www/letsencrypt                  # ACME challenge 根
+#      sudo nginx -t                                       # 语法检查
+#      sudo systemctl start nginx
+#      sudo systemctl reload nginx
+#
+# 6) 验证：
+#      curl -i https://your.actual.domain.com/             # 200 + JSON
+#      curl -i https://your.actual.domain.com/ping         # 200 + {"message":"pong"}
+#      curl -i https://your.actual.domain.com/wp-admin     # 404 应该被白名单挡掉
+#
+# 7) 续期烟雾测试：
+#      sudo certbot renew --dry-run
+#
+# 8) 到 Bugly 后台把 webhook 地址改成：
+#      https://your.actual.domain.com/webhook/bugly

@@ -1,0 +1,54 @@
+# air config for bugly — dev-time hot reload.
+#   docs: https://github.com/air-verse/air
+#
+# Quick start (after `go install github.com/air-verse/air@latest`):
+#   air                                        # start with current shell env
+#   python scripts/build.py --env-file .env dev  # load .env first via build.py wrapper
+
+root = "."
+testdata_dir = "testdata"
+tmp_dir = "tmp"
+
+[build]
+# Build into tmp/ so it's isolated from target/ release artifacts.
+cmd = "go build -o ./tmp/bugly ."
+# v1.65+ replaces `bin` with `entrypoint`. First element is the binary, the rest
+# would be default args. Leave args empty; pass real flags via env vars or
+# `python scripts/build.py --env-file .env dev`.
+entrypoint = ["./tmp/bugly"]
+# Ignore everything that isn't application source.
+include_ext = ["go"]
+exclude_dir = ["target", "tmp", "vendor", "testdata", "logs", ".git", ".idea", ".vscode"]
+exclude_regex = ["_test\\.go$"]
+include_dir = []
+include_file = []
+# Debounce file events so a flurry of saves only triggers one rebuild.
+delay = 500
+# Send SIGTERM and give main.go's graceful shutdown (5s budget) time to run
+# before air SIGKILLs the binary.
+send_interrupt = true
+kill_delay = "3s"
+# Don't keep restarting if the new build broke the server — wait for next edit.
+stop_on_error = true
+log = "build-errors.log"
+# inotify works on WSL native FS (/home/...). Flip to true only when watching
+# files under /mnt/c, which has no inotify.
+poll = false
+
+[color]
+build = "yellow"
+runner = "green"
+watcher = "cyan"
+main = "magenta"
+
+[log]
+time = false
+main_only = false
+silent = false
+
+[misc]
+clean_on_exit = false
+
+[screen]
+clear_on_rebuild = false
+keep_scroll = true
