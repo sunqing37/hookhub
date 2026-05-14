@@ -1,5 +1,7 @@
 # hookhub
 
+**简体中文** · [English](README.en.md)
+
 **Webhook 网关**：把多种来源的通知（Bugly 崩溃、以后可接 GitHub Actions、Sentry、Alertmanager…）统一汇集，按各自的业务规则路由到通知后端（**当前只接了飞书自定义机器人**；架构上预留了钉钉 / 企业微信 / Slack 等扩展位）。Go 实现（Gin + 自研 slog handler），单文件 14MB 静态二进制，systemd + nginx 一条命令部署。
 
 数据流：
@@ -329,48 +331,6 @@ python scripts/deploy.py logs                # journalctl -fu hookhub（Ctrl+C �
 python scripts/deploy.py status              # systemctl status
 python scripts/deploy.py restart             # / start / stop
 python scripts/deploy.py help                # 列出所有子命令 + 当前生效配置
-```
-
-## 从旧版 bugly 迁移到 hookhub
-
-如果你之前部署过本工程的旧版（module/二进制都叫 `bugly`），现在重命名为 hookhub 之后需要在服务器上做一次性切换。**注意 Bugly 后台的 webhook 路由 `/webhook/bugly` 是 source 的 path，不需要改**——只是网关进程本身换了名字。
-
-### 一次性清理 + 重装
-
-在服务器上跑：
-
-```bash
-# 1) 停掉并卸载旧服务
-sudo systemctl stop bugly
-sudo systemctl disable bugly
-sudo rm -f /etc/systemd/system/bugly.service
-sudo systemctl daemon-reload
-
-# 2) 旧目录可保留作为应急备份（建议保留几天再删）
-sudo mv /opt/myapp/bugly  /opt/myapp/bugly.legacy.$(date +%Y%m%d)
-sudo mv /var/log/myapp/bugly  /var/log/myapp/bugly.legacy.$(date +%Y%m%d)
-```
-
-然后回到本机：
-
-```bash
-# 3) 本机已经更新了 scripts/deploy.conf 中的目录/用户名为 hookhub
-#    确认一下
-grep -E "DEPLOY_(REMOTE_DIR|LOG_DIR|SERVICE_)" scripts/deploy.conf
-
-# 4) 跑 init + deploy
-python scripts/deploy.py init
-python scripts/deploy.py deploy
-```
-
-如果 nginx 已经在生产，**nginx 的 sites-enabled/bugly 也建议改名为 hookhub** 保持工程一致：
-
-```bash
-sudo mv /etc/nginx/sites-available/bugly /etc/nginx/sites-available/hookhub
-sudo rm -f /etc/nginx/sites-enabled/bugly
-sudo ln -sf /etc/nginx/sites-available/hookhub /etc/nginx/sites-enabled/hookhub
-# 文件内部 upstream / log 路径用 `scripts/nginx.conf.example` 的最新模板替换
-sudo nginx -t && sudo systemctl reload nginx
 ```
 
 ## 联调示例
